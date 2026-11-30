@@ -27,6 +27,11 @@ import {
   FaExchangeAlt,
   FaUserCheck,
   FaInfoCircle,
+  FaClock,
+  FaHeadset,
+  FaBriefcase,
+  FaBell,
+  FaCheck,
 } from "react-icons/fa";
 
 export default function BulkDeleteStaffData() {
@@ -38,6 +43,7 @@ export default function BulkDeleteStaffData() {
   const [selectedStaffIds, setSelectedStaffIds] = useState([]);
   const [staffSearch, setStaffSearch] = useState("");
   const [staffRoleFilter, setStaffRoleFilter] = useState("all");
+  const [staffCategoryFilter, setStaffCategoryFilter] = useState("all"); // 'all' | 'calling' | 'sales' | 'has_missed' | 'has_pending'
   const [loadingStaff, setLoadingStaff] = useState(true);
 
   // Leads list for selected staff
@@ -46,7 +52,8 @@ export default function BulkDeleteStaffData() {
   const [loadingLeads, setLoadingLeads] = useState(false);
   const [totalLeadsCount, setTotalLeadsCount] = useState(0);
 
-  // Lead Filters
+  // Lead Filters (Status, Search, Date & Pending Type)
+  const [pendingTypeFilter, setPendingTypeFilter] = useState("all"); // 'all' | 'telecaller_pending' | 'sales_pending' | 'missed_followups' | 'today_followups'
   const [statusFilter, setStatusFilter] = useState("all");
   const [leadSearch, setLeadSearch] = useState("");
   const [startDate, setStartDate] = useState("");
@@ -94,7 +101,7 @@ export default function BulkDeleteStaffData() {
       setSelectedLeadIds([]);
       setTotalLeadsCount(0);
     }
-  }, [selectedStaffIds, statusFilter, startDate, endDate, currentPage, pageSize]);
+  }, [selectedStaffIds, statusFilter, pendingTypeFilter, startDate, endDate, currentPage, pageSize]);
 
   const fetchLeads = async () => {
     if (!token || selectedStaffIds.length === 0) return;
@@ -106,13 +113,17 @@ export default function BulkDeleteStaffData() {
         limit: pageSize,
       };
 
+      if (pendingTypeFilter && pendingTypeFilter !== "all") {
+        params.pendingType = pendingTypeFilter;
+      }
       if (statusFilter && statusFilter !== "all") {
         params.status = statusFilter;
       }
       if (leadSearch.trim()) {
         params.search = leadSearch.trim();
       }
-      if (startDate) params.createdAt = startDate;
+      if (startDate) params.startDate = startDate;
+      if (endDate) params.endDate = endDate;
 
       const res = await axios.get(`${baseUrl}/leads`, {
         params,
@@ -154,6 +165,37 @@ export default function BulkDeleteStaffData() {
     setCurrentPage(1);
   };
 
+  const selectStaffByRole = (roleKey) => {
+    const ids = staffList
+      .filter((s) =>
+        roleKey === "calling"
+          ? ["calling", "telecaller"].includes(s.role)
+          : s.role === roleKey
+      )
+      .map((s) => s._id);
+    setSelectedStaffIds(ids);
+    setSelectedLeadIds([]);
+    setCurrentPage(1);
+  };
+
+  const selectStaffWithMissed = () => {
+    const ids = staffList
+      .filter((s) => (s.missedFollowUps || 0) > 0)
+      .map((s) => s._id);
+    setSelectedStaffIds(ids);
+    setSelectedLeadIds([]);
+    setCurrentPage(1);
+  };
+
+  const selectStaffWithPending = () => {
+    const ids = staffList
+      .filter((s) => (s.pendingCalls || 0) > 0 || (s.pendingLeads || 0) > 0)
+      .map((s) => s._id);
+    setSelectedStaffIds(ids);
+    setSelectedLeadIds([]);
+    setCurrentPage(1);
+  };
+
   const deselectAllStaff = () => {
     setSelectedStaffIds([]);
     setSelectedLeadIds([]);
@@ -185,8 +227,31 @@ export default function BulkDeleteStaffData() {
       (s.phone || "").toLowerCase().includes(staffSearch.toLowerCase());
     const matchesRole =
       staffRoleFilter === "all" ? true : s.role === staffRoleFilter;
-    return matchesSearch && matchesRole;
+    const matchesCategory =
+      staffCategoryFilter === "all"
+        ? true
+        : staffCategoryFilter === "calling"
+        ? ["calling", "telecaller"].includes(s.role)
+        : staffCategoryFilter === "sales"
+        ? s.role === "sales"
+        : staffCategoryFilter === "has_missed"
+        ? (s.missedFollowUps || 0) > 0
+        : staffCategoryFilter === "has_pending"
+        ? (s.pendingCalls || 0) > 0 || (s.pendingLeads || 0) > 0
+        : true;
+    return matchesSearch && matchesRole && matchesCategory;
   });
+
+  const telecallersCount = staffList.filter((s) =>
+    ["calling", "telecaller"].includes(s.role)
+  ).length;
+  const salesCount = staffList.filter((s) => s.role === "sales").length;
+  const staffWithMissedCount = staffList.filter(
+    (s) => (s.missedFollowUps || 0) > 0
+  ).length;
+  const staffWithPendingCount = staffList.filter(
+    (s) => (s.pendingCalls || 0) > 0 || (s.pendingLeads || 0) > 0
+  ).length;
 
   // Calculate selected staff aggregated total leads
   const selectedStaffObjects = staffList.filter((s) =>
@@ -316,6 +381,7 @@ export default function BulkDeleteStaffData() {
       const payload = {
         userIds: selectedStaffIds,
         status: statusFilter !== "all" ? statusFilter : undefined,
+        pendingType: pendingTypeFilter !== "all" ? pendingTypeFilter : undefined,
         startDate: startDate || undefined,
         endDate: endDate || undefined,
       };
@@ -432,12 +498,28 @@ export default function BulkDeleteStaffData() {
     const targetName = targetStaff ? `${targetStaff.name} (${targetStaff.role})` : "Selected Staff";
     const sourceStaffNames = selectedStaffObjects.map((s) => s.name).join(", ");
 
+    const getPendingTypeLabel = (type) => {
+      switch (type) {
+        case "telecaller_pending":
+          return "Telecaller Pending Calls";
+        case "sales_pending":
+          return "Sales Active Pending Leads";
+        case "missed_followups":
+          return "Missed Follow-up Leads";
+        case "today_followups":
+          return "Today's Scheduled Follow-ups";
+        default:
+          return "All Leads";
+      }
+    };
+    const pendingLabel = getPendingTypeLabel(pendingTypeFilter);
+
     const result = await Swal.fire({
       title: `Reassign ALL Filtered Leads?`,
       html: `
         <div class="text-left text-sm space-y-3">
           <p class="text-gray-600">
-            You are about to transfer <b>${totalLeadsCount}</b> leads from:
+            You are about to transfer <b>${totalLeadsCount}</b> leads (<b>${pendingLabel}</b>) from:
           </p>
           <div class="p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-gray-800 text-xs font-semibold">
             From: <b>${sourceStaffNames}</b>
@@ -445,16 +527,16 @@ export default function BulkDeleteStaffData() {
           <div class="p-2.5 bg-blue-50 border border-blue-200 rounded-xl text-blue-900 text-xs font-semibold">
             To: <b>${targetName}</b>
           </div>
-          <p class="text-gray-500 text-xs italic">
-            Status Filter: <b>${statusFilter === "all" ? "All Statuses" : statusFilter.toUpperCase()}</b>
-          </p>
+          <div class="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs">
+            Filter: <b>${pendingLabel}</b> | Status: <b>${statusFilter === "all" ? "All Statuses" : statusFilter.toUpperCase()}</b>
+          </div>
         </div>
       `,
       icon: "question",
       showCancelButton: true,
       confirmButtonColor: "#2563eb",
       cancelButtonColor: "#6b7280",
-      confirmButtonText: `Yes, Reassign All (${totalLeadsCount}) Leads!`,
+      confirmButtonText: `Yes, Reassign (${totalLeadsCount}) ${pendingLabel}!`,
       cancelButtonText: "Cancel",
       reverseButtons: true,
       focusCancel: true,
@@ -468,6 +550,7 @@ export default function BulkDeleteStaffData() {
         targetUserId: targetAssigneeId,
         userIds: selectedStaffIds,
         status: statusFilter !== "all" ? statusFilter : undefined,
+        pendingType: pendingTypeFilter !== "all" ? pendingTypeFilter : undefined,
         startDate: startDate || undefined,
         endDate: endDate || undefined,
       };
@@ -633,20 +716,68 @@ export default function BulkDeleteStaffData() {
             </span>
           </div>
 
-          <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
             <button
               onClick={selectAllSalesStaff}
-              className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-xs font-bold transition-colors"
+              className="px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-xs font-bold transition-colors cursor-pointer"
             >
-              Select All Staff
+              Select All ({filteredStaff.length})
             </button>
             <button
-              onClick={deselectAllStaff}
-              className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-bold transition-colors"
+              onClick={() => selectStaffByRole("calling")}
+              className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center gap-1"
             >
-              Clear Selection
+              <FaHeadset className="text-[10px]" />
+              <span>Telecallers ({telecallersCount})</span>
+            </button>
+            <button
+              onClick={() => selectStaffByRole("sales")}
+              className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center gap-1"
+            >
+              <FaBriefcase className="text-[10px]" />
+              <span>Sales ({salesCount})</span>
+            </button>
+            {staffWithMissedCount > 0 && (
+              <button
+                onClick={selectStaffWithMissed}
+                className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center gap-1"
+              >
+                <FaClock className="text-[10px]" />
+                <span>With Missed ({staffWithMissedCount})</span>
+              </button>
+            )}
+            <button
+              onClick={deselectAllStaff}
+              className="px-2.5 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+            >
+              Clear
             </button>
           </div>
+        </div>
+
+        {/* Quick Category Filter Pills & Search */}
+        <div className="flex flex-wrap items-center gap-2 pb-1">
+          <span className="text-[11px] font-bold text-gray-400">Filter Staff:</span>
+          {[
+            { id: "all", label: `All Staff (${staffList.length})` },
+            { id: "calling", label: `📞 Telecallers (${telecallersCount})` },
+            { id: "sales", label: `💼 Sales (${salesCount})` },
+            { id: "has_missed", label: `⏰ Has Missed (${staffWithMissedCount})` },
+            { id: "has_pending", label: `⏳ Has Pending (${staffWithPendingCount})` },
+          ].map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => setStaffCategoryFilter(cat.id)}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                staffCategoryFilter === cat.id
+                  ? "bg-slate-900 text-white shadow-sm"
+                  : "bg-gray-100 hover:bg-gray-200 text-gray-600"
+              }`}
+            >
+              {cat.label}
+            </button>
+          ))}
         </div>
 
         {/* Search & Filter Staff */}
@@ -728,19 +859,42 @@ export default function BulkDeleteStaffData() {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between pt-2 border-t border-gray-100 text-[11px]">
-                    <span className="px-1.5 py-0.5 bg-gray-100 text-gray-600 rounded text-[10px] font-semibold uppercase">
-                      {staff.role}
-                    </span>
-                    <span
-                      className={`font-bold px-2 py-0.5 rounded-full text-[10px] ${
-                        staff.totalLeads > 0
-                          ? "bg-blue-100 text-blue-800"
-                          : "bg-gray-100 text-gray-400"
-                      }`}
-                    >
-                      {staff.totalLeads || 0} Leads
-                    </span>
+                  <div className="flex flex-col gap-1.5 pt-2 border-t border-gray-100 text-[11px]">
+                    <div className="flex items-center justify-between">
+                      <span className="px-1.5 py-0.5 bg-gray-100 text-gray-600 rounded text-[10px] font-semibold uppercase">
+                        {staff.role}
+                      </span>
+                      <span
+                        className={`font-bold px-2 py-0.5 rounded-full text-[10px] ${
+                          staff.totalLeads > 0
+                            ? "bg-blue-100 text-blue-800"
+                            : "bg-gray-100 text-gray-400"
+                        }`}
+                      >
+                        {staff.totalLeads || 0} Leads
+                      </span>
+                    </div>
+
+                    {((staff.pendingCalls || 0) > 0 || (staff.missedFollowUps || 0) > 0) && (
+                      <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                        {staff.pendingCalls > 0 && (
+                          <span
+                            className="px-1.5 py-0.5 bg-amber-50 text-amber-800 border border-amber-200 rounded text-[9px] font-bold"
+                            title="Pending Calls"
+                          >
+                            📞 {staff.pendingCalls} Pending
+                          </span>
+                        )}
+                        {staff.missedFollowUps > 0 && (
+                          <span
+                            className="px-1.5 py-0.5 bg-rose-50 text-rose-800 border border-rose-200 rounded text-[9px] font-bold"
+                            title="Missed Follow-ups"
+                          >
+                            ⏰ {staff.missedFollowUps} Missed
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -779,7 +933,7 @@ export default function BulkDeleteStaffData() {
                   setPageSize(Number(e.target.value));
                   setCurrentPage(1);
                 }}
-                className="px-2 py-1 bg-gray-50 border border-gray-200 rounded-lg text-xs font-semibold"
+                className="px-2 py-1 bg-gray-50 border border-gray-200 rounded-lg text-xs font-semibold cursor-pointer"
               >
                 <option value={25}>25</option>
                 <option value={50}>50</option>
@@ -787,6 +941,53 @@ export default function BulkDeleteStaffData() {
                 <option value={200}>200</option>
               </select>
             </div>
+          </div>
+
+          {/* Pending / Category Reassignment Filter Bar */}
+          <div className="p-3 bg-gradient-to-r from-slate-50 to-blue-50/50 rounded-2xl border border-slate-200/90 flex flex-wrap items-center justify-between gap-2.5 shadow-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-black text-slate-700 flex items-center gap-1 mr-1">
+                <FaFilter className="text-blue-600 text-xs" /> Filter Leads:
+              </span>
+              {[
+                { id: "all", label: "All Leads", icon: FaLayerGroup },
+                { id: "telecaller_pending", label: "📞 Telecaller Pending Calls", icon: FaHeadset },
+                { id: "sales_pending", label: "💼 Sales Active Pending", icon: FaBriefcase },
+                { id: "missed_followups", label: "⏰ Missed Follow-ups (Pending)", icon: FaClock },
+                { id: "today_followups", label: "📅 Today's Follow-ups", icon: FaCalendarAlt },
+              ].map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    setPendingTypeFilter(cat.id);
+                    setSelectedLeadIds([]);
+                    setCurrentPage(1);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                    pendingTypeFilter === cat.id
+                      ? "bg-blue-600 text-white shadow-md shadow-blue-500/25 ring-2 ring-blue-400 scale-[1.02]"
+                      : "bg-white text-slate-700 hover:bg-slate-100 border border-slate-200"
+                  }`}
+                >
+                  <span>{cat.label}</span>
+                </button>
+              ))}
+            </div>
+
+            {pendingTypeFilter !== "all" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingTypeFilter("all");
+                  setSelectedLeadIds([]);
+                  setCurrentPage(1);
+                }}
+                className="text-xs font-bold text-rose-600 hover:text-rose-700 px-2.5 py-1 bg-rose-50 hover:bg-rose-100 rounded-lg transition cursor-pointer"
+              >
+                Clear Filter
+              </button>
+            )}
           </div>
 
           {/* Lead Filters */}
@@ -810,7 +1011,7 @@ export default function BulkDeleteStaffData() {
                   setStatusFilter(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="w-full pl-9 pr-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-800 focus:outline-none focus:border-blue-500 focus:bg-white"
+                className="w-full pl-9 pr-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-800 focus:outline-none focus:border-blue-500 focus:bg-white cursor-pointer"
               >
                 <option value="all">All Lead Statuses</option>
                 <option value="new">New</option>
@@ -834,14 +1035,14 @@ export default function BulkDeleteStaffData() {
                   setStartDate(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="w-full pl-9 pr-2 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-800 focus:outline-none focus:border-blue-500 focus:bg-white"
+                className="w-full pl-9 pr-2 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-800 focus:outline-none focus:border-blue-500 focus:bg-white cursor-pointer"
               />
             </div>
 
             <div className="sm:col-span-2 flex items-center gap-2">
               <button
                 type="submit"
-                className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-sm"
+                className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer"
               >
                 Filter Leads
               </button>
@@ -878,6 +1079,8 @@ export default function BulkDeleteStaffData() {
                       <th className="py-3 px-4">Customer Name</th>
                       <th className="py-3 px-4">Phone Number</th>
                       <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4">Call Status</th>
+                      <th className="py-3 px-4">Follow-Up Date</th>
                       <th className="py-3 px-4">Assigned Staff</th>
                       <th className="py-3 px-4">Priority</th>
                       <th className="py-3 px-4">Created Date</th>
@@ -887,6 +1090,41 @@ export default function BulkDeleteStaffData() {
                   <tbody className="divide-y divide-gray-100">
                     {leads.map((lead) => {
                       const isLeadChecked = selectedLeadIds.includes(lead._id);
+
+                      // Calculate Follow-up Status
+                      let followUpDisplay = null;
+                      if (lead.followUpDate) {
+                        const fDate = new Date(lead.followUpDate);
+                        const now = new Date();
+                        const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+                        const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+                        const isMissed = fDate < startOfToday && !["converted", "closed", "not_interested"].includes(lead.status);
+                        const isToday = fDate >= startOfToday && fDate <= endOfToday;
+
+                        followUpDisplay = (
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold border inline-flex items-center gap-1 ${
+                              isMissed
+                                ? "bg-rose-50 text-rose-700 border-rose-300"
+                                : isToday
+                                ? "bg-amber-50 text-amber-700 border-amber-300"
+                                : "bg-slate-50 text-slate-700 border-slate-200"
+                            }`}
+                          >
+                            {isMissed && <FaExclamationTriangle className="text-[9px] text-rose-600" />}
+                            {isToday && <FaClock className="text-[9px] text-amber-600" />}
+                            <span>
+                              {isMissed ? "Missed: " : isToday ? "Today: " : ""}
+                              {fDate.toLocaleDateString("en-IN", {
+                                day: "2-digit",
+                                month: "short",
+                                year: "numeric",
+                              })}
+                            </span>
+                          </span>
+                        );
+                      }
+
                       return (
                         <tr
                           key={lead._id}
@@ -936,6 +1174,24 @@ export default function BulkDeleteStaffData() {
                             >
                               {lead.status?.replace("_", " ")}
                             </span>
+                          </td>
+
+                          <td className="py-3 px-4">
+                            {lead.isCallDone ? (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1">
+                                <FaCheck className="text-[9px]" /> Done
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 inline-flex items-center gap-1">
+                                <FaPhoneAlt className="text-[9px]" /> Pending
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="py-3 px-4">
+                            {followUpDisplay || (
+                              <span className="text-gray-400 text-[10px] italic">None</span>
+                            )}
                           </td>
 
                           <td className="py-3 px-4 font-semibold text-gray-800">
@@ -992,7 +1248,7 @@ export default function BulkDeleteStaffData() {
                   <button
                     disabled={currentPage <= 1}
                     onClick={() => setCurrentPage((p) => p - 1)}
-                    className="p-1.5 bg-white border border-gray-200 rounded-lg text-gray-600 hover:bg-gray-100 disabled:opacity-40"
+                    className="p-1.5 bg-white border border-gray-200 rounded-lg text-gray-600 hover:bg-gray-100 disabled:opacity-40 cursor-pointer"
                   >
                     <FaChevronLeft />
                   </button>
@@ -1000,7 +1256,7 @@ export default function BulkDeleteStaffData() {
                   <button
                     disabled={currentPage >= totalPages}
                     onClick={() => setCurrentPage((p) => p + 1)}
-                    className="p-1.5 bg-white border border-gray-200 rounded-lg text-gray-600 hover:bg-gray-100 disabled:opacity-40"
+                    className="p-1.5 bg-white border border-gray-200 rounded-lg text-gray-600 hover:bg-gray-100 disabled:opacity-40 cursor-pointer"
                   >
                     <FaChevronRight />
                   </button>
@@ -1054,6 +1310,17 @@ export default function BulkDeleteStaffData() {
                 >
                   {activeMode === "delete" ? "Delete Mode" : "Reassign Mode"}
                 </span>
+                {pendingTypeFilter !== "all" && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                    {pendingTypeFilter === "telecaller_pending"
+                      ? "Telecaller Pending"
+                      : pendingTypeFilter === "sales_pending"
+                      ? "Sales Pending"
+                      : pendingTypeFilter === "missed_followups"
+                      ? "Missed Follow-ups"
+                      : "Today's Follow-ups"}
+                  </span>
+                )}
               </div>
               <p className="text-slate-400 text-xs">
                 Total matching leads in database:{" "}
@@ -1133,7 +1400,19 @@ export default function BulkDeleteStaffData() {
                 <FaExchangeAlt
                   className={isReassigning ? "animate-spin" : ""}
                 />
-                <span>Reassign ALL ({totalLeadsCount})</span>
+                <span>
+                  Reassign ALL{" "}
+                  {pendingTypeFilter === "telecaller_pending"
+                    ? "Pending Calls"
+                    : pendingTypeFilter === "sales_pending"
+                    ? "Pending Sales"
+                    : pendingTypeFilter === "missed_followups"
+                    ? "Missed Follow-ups"
+                    : pendingTypeFilter === "today_followups"
+                    ? "Today's Follow-ups"
+                    : ""}{" "}
+                  ({totalLeadsCount})
+                </span>
               </button>
             </div>
           )}
